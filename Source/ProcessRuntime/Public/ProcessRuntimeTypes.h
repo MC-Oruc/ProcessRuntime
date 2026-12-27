@@ -83,6 +83,9 @@ struct PROCESSRUNTIME_API FManagedProcessStatus
     UPROPERTY(BlueprintReadOnly, Category = "ProcessRuntime")
     int32 ExitCode = 0;
 
+    // Native identity for consumers that need to distinguish a child from unrelated processes.
+    uint32 NativeProcessId = 0;
+
     UPROPERTY(BlueprintReadOnly, Category = "ProcessRuntime")
     FString LastError;
 

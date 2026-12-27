@@ -3,6 +3,8 @@
 #include "Async/Async.h"
 #include "HAL/PlatformFile.h"
 #include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/MonitoredProcess.h"
 #include "Misc/Paths.h"
 #include "ProcessRuntimeModule.h"
@@ -165,6 +167,9 @@ bool UProcessRuntimeSubsystem::StartProcess(const FManagedProcessId& ProcessId, 
         return false;
     }
 
+#if PLATFORM_WINDOWS
+    RecordPtr->Status.NativeProcessId = ::GetProcessId(RecordPtr->Process->GetProcessHandle().Get());
+#endif
     FString JobWarning;
     if (!AssignWin64JobObject(*RecordPtr, JobWarning) && !JobWarning.IsEmpty())
     {
@@ -353,8 +358,21 @@ void UProcessRuntimeSubsystem::ReleaseRecordProcess(FManagedProcessRecord& Recor
 #if PLATFORM_WINDOWS
     if (Record.JobHandle)
     {
-        CloseHandle(static_cast<HANDLE>(Record.JobHandle));
+        HANDLE JobHandle = static_cast<HANDLE>(Record.JobHandle);
         Record.JobHandle = nullptr;
+        // Terminate any remaining child processes in the job tree and wait briefly for the OS
+        // process table to drain before announcing Stopped so rapid restarts do not race exiting workers.
+        ::TerminateJobObject(JobHandle, 1);
+        const double WaitDeadline = FPlatformTime::Seconds() + 0.25;
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting = {};
+        while (::QueryInformationJobObject(
+                JobHandle, JobObjectBasicAccountingInformation, &Accounting, sizeof(Accounting), nullptr)
+            && Accounting.ActiveProcesses > 0
+            && FPlatformTime::Seconds() < WaitDeadline)
+        {
+            FPlatformProcess::Sleep(0.01f);
+        }
+        ::CloseHandle(JobHandle);
     }
 #else
     Record.JobHandle = nullptr;
